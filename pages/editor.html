@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>StudioUI — Редактор макетов</title>
+    <link rel="stylesheet" href="../assets/css/style.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+</head>
+<body class="editor-page hide-code">
+    <header class="editor-header">
+        <a href="../index.html" class="btn btn-secondary">&larr; На главную</a>
+        <span class="logo">Studio<span>UI</span> Editor</span>
+        <span id="autosave-status" class="autosave-status" aria-live="polite"></span>
+        <div class="panel-toggles" aria-label="Панели">
+            <button type="button" class="panel-toggle is-active" data-toggle-panel="left">Компоненты</button>
+            <button type="button" class="panel-toggle is-active" data-toggle-panel="right">Свойства</button>
+            <button type="button" class="panel-toggle" data-toggle-panel="code">Код</button>
+        </div>
+        <button class="btn btn-primary" type="button" id="export-project-btn">📦 Экспорт ZIP</button>
+    </header>
+
+    <div class="editor-layout">
+        <div class="canvas-controls canvas-controls--main" aria-label="Настройки холста">
+            <label class="control-field">
+                <span>Ширина</span>
+                <input type="number" id="canvas-width" min="320" max="1920" step="10" value="1920">
+            </label>
+            <label class="control-field">
+                <span>Высота</span>
+                <input type="number" id="canvas-height" min="240" max="1600" step="10" value="1080">
+            </label>
+            <label class="control-field control-field--range">
+                <span>Масштаб</span>
+                <input type="range" id="canvas-zoom" min="50" max="150" step="5" value="100">
+                <output id="canvas-zoom-value">100%</output>
+            </label>
+            <label class="control-field">
+                <span>Цвет</span>
+                <input type="color" id="canvas-bg-color" value="#ffffff">
+            </label>
+            <label class="control-field control-field--bg">
+                <span>Картинка</span>
+                <input type="text" id="canvas-bg-image" placeholder="URL фона">
+            </label>
+            <button class="btn btn-secondary" type="button" id="canvas-bg-clear">Убрать фон</button>
+            <button class="btn btn-secondary" type="button" id="reset-canvas-btn">Сбросить</button>
+        </div>
+
+        <div class="editor-main">
+            <aside class="sidebar sidebar--left">
+                <div class="block-title">Компоненты</div>
+                <div class="tool-grid">
+                    <button class="tool-btn" type="button" draggable="true" data-element="button">Кнопка</button>
+                    <button class="tool-btn" type="button" draggable="true" data-element="input">Поле ввода</button>
+                    <button class="tool-btn" type="button" draggable="true" data-element="text">Текст</button>
+                    <button class="tool-btn" type="button" draggable="true" data-element="image">Картинка</button>
+                    <button class="tool-btn" type="button" draggable="true" data-element="container">Контейнер</button>
+                    <button class="tool-btn" type="button" draggable="true" data-element="centerTextBox">Центр-текст</button>
+                    <button class="tool-btn" type="button" draggable="true" data-element="heading">Заголовок</button>
+                    <button class="tool-btn" type="button" draggable="true" data-element="paragraph">Параграф</button>
+                    <button class="tool-btn" type="button" draggable="true" data-element="icon">Иконка</button>
+                    <button class="tool-btn" type="button" draggable="true" data-element="list">Список</button>
+                    <button class="tool-btn" type="button" draggable="true" data-element="panel">Панель</button>
+                </div>
+
+                <div class="block-title">Страницы</div>
+                <div id="page-tabs" class="page-tabs"></div>
+                <button class="btn btn-secondary sidebar-action" type="button" id="add-page-btn">+ Новая страница</button>
+            </aside>
+            <div class="panel-resizer panel-resizer--left" data-resizer="left" role="separator" aria-orientation="vertical" aria-label="Изменить ширину панели компонентов"></div>
+
+            <div class="canvas-area">
+                <div class="canvas-workspace">
+                    <div class="canvas-scroll">
+                        <div class="canvas-stage">
+                            <div class="canvas-ruler-frame" aria-label="Линейки холста">
+                                <div class="canvas-ruler-corner">px</div>
+                                <div id="ruler-horizontal" class="canvas-ruler canvas-ruler--horizontal"></div>
+                                <div id="ruler-vertical" class="canvas-ruler canvas-ruler--vertical"></div>
+                                <div id="canvas-shell" class="canvas-shell">
+                                    <div id="canvas" class="canvas"></div>
+                                    <div id="selection-overlay" class="selection-overlay hidden" aria-hidden="true">
+                                        <span class="resize-handle resize-nw" data-dir="nw"></span>
+                                        <span class="resize-handle resize-n" data-dir="n"></span>
+                                        <span class="resize-handle resize-ne" data-dir="ne"></span>
+                                        <span class="resize-handle resize-e" data-dir="e"></span>
+                                        <span class="resize-handle resize-se" data-dir="se"></span>
+                                        <span class="resize-handle resize-s" data-dir="s"></span>
+                                        <span class="resize-handle resize-sw" data-dir="sw"></span>
+                                        <span class="resize-handle resize-w" data-dir="w"></span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="panel-resizer panel-resizer--right" data-resizer="right" role="separator" aria-orientation="vertical" aria-label="Изменить ширину панели свойств"></div>
+
+            <aside class="sidebar sidebar--right">
+                <div id="no-selection" class="empty-state">Выберите элемент для редактирования</div>
+                <div id="inspector" class="hidden">
+                    <div class="block-title">Позиция</div>
+                    <div class="input-row">
+                        <div class="field"><span>X</span><input type="number" id="prop-x"></div>
+                        <div class="field"><span>Y</span><input type="number" id="prop-y"></div>
+                    </div>
+                    <div class="block-title">Размер</div>
+                    <div class="input-row">
+                        <div class="field"><span>W</span><input type="number" id="prop-w" min="10"></div>
+                        <div class="field"><span>H</span><input type="number" id="prop-h" min="10"></div>
+                    </div>
+                    <div id="radius-section">
+                        <div class="block-title">Скругление</div>
+                        <div class="field">
+                            <span>R</span>
+                            <input type="number" id="prop-radius" min="0" max="300" step="1">
+                        </div>
+                    </div>
+                    <div class="block-title">Выравнивание</div>
+                    <div class="btn-group">
+                        <button type="button" data-align="left">← Левый</button>
+                        <button type="button" data-align="center">↔ Центр</button>
+                        <button type="button" data-align="right">→ Правый</button>
+                    </div>
+
+                    <div id="content-section">
+                        <div class="block-title">Контент</div>
+                        <textarea id="prop-text" rows="3"></textarea>
+                    </div>
+
+                    <div id="typography-section">
+                        <div class="block-title">Текст</div>
+                        <div class="field">
+                            <span>Размер</span>
+                            <input type="number" id="prop-font-size" min="8" max="200" step="1">
+                        </div>
+                    </div>
+
+                    <div id="heading-section" class="hidden">
+                        <div class="block-title">Заголовок</div>
+                        <div class="field">
+                            <span>Уровень</span>
+                            <select id="prop-heading-level">
+                                <option value="h1">H1</option>
+                                <option value="h2">H2</option>
+                                <option value="h3">H3</option>
+                                <option value="h4">H4</option>
+                                <option value="h5">H5</option>
+                                <option value="h6">H6</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div id="list-section" class="hidden">
+                        <div class="block-title">Данные списка</div>
+                        <div class="field field--stacked">
+                            <span>Вид</span>
+                            <select id="prop-list-style">
+                                <option value="disc">Маркер: круг</option>
+                                <option value="square">Маркер: квадрат</option>
+                                <option value="circle">Маркер: пустой круг</option>
+                                <option value="decimal-tree">Нумерация: 1.1.1</option>
+                                <option value="decimal">Нумерация: 1,2,3</option>
+                                <option value="upper-roman">Нумерация: I, II, III</option>
+                                <option value="lower-roman">Нумерация: i, ii, iii</option>
+                            </select>
+                        </div>
+                        <textarea id="prop-list" rows="5" placeholder="Каждая строка — отдельный пункт"></textarea>
+                        <button id="add-list-item" type="button" class="btn btn-secondary inspector-action">+ Пункт</button>
+                    </div>
+
+                    <div id="panel-section" class="hidden">
+                        <div class="block-title">Панель</div>
+                        <div class="field field--stacked">
+                            <span>Сторона</span>
+                            <select id="prop-panel-position">
+                                <option value="top">Сверху</option>
+                                <option value="left">Слева</option>
+                                <option value="right">Справа</option>
+                                <option value="bottom">Снизу</option>
+                            </select>
+                        </div>
+                        <div class="field field--stacked">
+                            <span>Лого</span>
+                            <input type="text" id="prop-panel-logo" placeholder="LOGO">
+                        </div>
+                        <textarea id="prop-panel-menu" rows="4" placeholder="Каждая строка — пункт меню"></textarea>
+                    </div>
+
+                    <div id="link-section">
+                        <div class="block-title">Переход</div>
+                        <div class="field">
+                            <span>Страница</span>
+                            <select id="prop-link-page"></select>
+                        </div>
+                    </div>
+                    <button class="btn btn-danger" type="button" id="delete-element-btn">Удалить элемент</button>
+                </div>
+            </aside>
+            <div class="panel-resizer panel-resizer--code" data-resizer="code" role="separator" aria-orientation="vertical" aria-label="Изменить ширину панели кода"></div>
+
+            <aside class="sidebar sidebar--code">
+                <div class="block-title">Код</div>
+                <div class="code-tabs">
+                    <button type="button" class="code-tab active" data-code-lang="html">HTML</button>
+                    <button type="button" class="code-tab" data-code-lang="css">CSS</button>
+                    <button type="button" class="code-tab" data-code-lang="js">JS</button>
+                </div>
+                <textarea id="code-editor-text" class="code-editor-text" spellcheck="false"></textarea>
+                <div class="code-actions">
+                    <button type="button" class="btn btn-secondary" id="code-generate-btn">Сгенерировать</button>
+                    <button type="button" class="btn btn-secondary" id="code-copy-btn">Копировать</button>
+                    <button type="button" class="btn btn-secondary" id="code-download-btn">Скачать</button>
+                </div>
+            </aside>
+        </div>
+    </div>
+
+    <script src="../assets/js/editor-utils.js"></script>
+    <script src="../assets/js/editor-export.js"></script>
+    <script src="../assets/js/editor-storage.js"></script>
+    <script src="../assets/js/script.js"></script>
+</body>
+</html>

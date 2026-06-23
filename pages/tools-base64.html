@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>StudioUI — Файл в Base64</title>
+    <link rel="stylesheet" href="../assets/css/style.css">
+</head>
+<body class="tools-page">
+    <header class="header">
+        <div class="container header__inner">
+            <a href="../index.html" class="logo">Studio<span>UI</span></a>
+            <nav class="nav">
+                <ul class="nav__list">
+                    <li><a href="../index.html#hero">Главная</a></li>
+                    <li><a href="../index.html#advantages">Преимущества</a></li>
+                    <li><a href="../index.html#steps">Этапы</a></li>
+                    <li><a href="tools.html">Инструменты</a></li>
+                    <li><a href="editor.html">Редактор</a></li>
+                </ul>
+            </nav>
+        </div>
+    </header>
+
+    <main class="tools-main">
+        <section class="section tools-section">
+            <div class="container">
+                <div class="tools-back-row">
+                    <a href="tools.html" class="btn btn-secondary">&larr; К списку инструментов</a>
+                </div>
+                <div class="tools-grid tools-grid--single">
+                    <article class="tool-card">
+                        <h2>Файл ↔ Base64</h2>
+                        <label class="tools-field">
+                            <span>Файл</span>
+                            <input id="base64-file" type="file">
+                        </label>
+                        <div class="tools-actions">
+                            <button id="base64-encode" type="button" class="btn btn-primary">Файл в Base64</button>
+                            <button id="base64-decode" type="button" class="btn btn-secondary">Base64 в файл</button>
+                        </div>
+                        <label class="tools-field">
+                            <span>Base64</span>
+                            <textarea id="base64-text" rows="8" placeholder="Вставьте Base64 строку"></textarea>
+                        </label>
+                        <div class="tools-actions">
+                            <input id="base64-filename" type="text" value="decoded.bin" aria-label="Имя файла">
+                            <button id="base64-download" type="button" class="btn btn-secondary">Скачать файл</button>
+                        </div>
+                        <p id="base64-status" class="tools-status">Можно кодировать и декодировать любые файлы.</p>
+                    </article>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <script src="../assets/js/tools.js"></script>
+</body>
+</html>

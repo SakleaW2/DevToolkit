@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>StudioUI — Конвертер изображений</title>
+    <link rel="stylesheet" href="../assets/css/style.css">
+</head>
+<body class="tools-page">
+    <header class="header">
+        <div class="container header__inner">
+            <a href="../index.html" class="logo">Studio<span>UI</span></a>
+            <nav class="nav">
+                <ul class="nav__list">
+                    <li><a href="../index.html#hero">Главная</a></li>
+                    <li><a href="../index.html#advantages">Преимущества</a></li>
+                    <li><a href="../index.html#steps">Этапы</a></li>
+                    <li><a href="tools.html">Инструменты</a></li>
+                    <li><a href="editor.html">Редактор</a></li>
+                </ul>
+            </nav>
+        </div>
+    </header>
+
+    <main class="tools-main">
+        <section class="section tools-section">
+            <div class="container">
+                <div class="tools-back-row">
+                    <a href="tools.html" class="btn btn-secondary">&larr; К списку инструментов</a>
+                </div>
+                <div class="tools-grid tools-grid--single">
+                    <article class="tool-card">
+                        <h2>Конвертер изображений</h2>
+                        <label class="tools-field">
+                            <span>Файл</span>
+                            <input id="image-file" type="file" accept="image/*">
+                        </label>
+                        <div class="tools-row">
+                            <label class="tools-field">
+                                <span>Формат</span>
+                                <select id="image-format">
+                                    <option value="image/png">PNG</option>
+                                    <option value="image/jpeg">JPG</option>
+                                    <option value="image/webp">WEBP</option>
+                                </select>
+                            </label>
+                            <label class="tools-field">
+                                <span>Качество</span>
+                                <input id="image-quality" type="range" min="10" max="100" value="90">
+                            </label>
+                        </div>
+                        <div class="tools-actions">
+                            <button id="image-convert" type="button" class="btn btn-primary">Конвертировать</button>
+                            <a id="image-download" class="btn btn-secondary disabled" href="#" download>Скачать</a>
+                        </div>
+                        <div class="tools-preview-wrap">
+                            <img id="image-preview" class="tools-preview hidden" alt="Предпросмотр">
+                        </div>
+                        <p id="image-status" class="tools-status">Выберите изображение и формат.</p>
+                    </article>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <script src="../assets/js/tools.js"></script>
+</body>
+</html>
