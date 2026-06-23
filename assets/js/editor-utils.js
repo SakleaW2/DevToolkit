@@ -73,13 +73,14 @@ function getCanvasScale() {
     return canvasSettings.zoom / 100;
 }
 
-function centerCanvasViewport() {
+function centerCanvasViewport(options = {}) {
     if (!canvasScroll) return;
+    const { vertical = 'top' } = options;
     requestAnimationFrame(() => {
         const maxLeft = Math.max(0, canvasScroll.scrollWidth - canvasScroll.clientWidth);
         const maxTop = Math.max(0, canvasScroll.scrollHeight - canvasScroll.clientHeight);
         canvasScroll.scrollLeft = Math.round(maxLeft / 2);
-        canvasScroll.scrollTop = Math.round(maxTop / 2);
+        canvasScroll.scrollTop = vertical === 'center' ? Math.round(maxTop / 2) : 0;
     });
 }
 

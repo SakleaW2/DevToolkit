@@ -25,15 +25,15 @@
         <div class="canvas-controls canvas-controls--main" aria-label="Настройки холста">
             <label class="control-field">
                 <span>Ширина</span>
-                <input type="number" id="canvas-width" min="320" max="1920" step="10" value="1920">
+                <input type="number" id="canvas-width" min="320" max="3840" step="10" value="1920">
             </label>
             <label class="control-field">
                 <span>Высота</span>
-                <input type="number" id="canvas-height" min="240" max="1600" step="10" value="1080">
+                <input type="number" id="canvas-height" min="240" max="2160" step="10" value="1080">
             </label>
             <label class="control-field control-field--range">
                 <span>Масштаб</span>
-                <input type="range" id="canvas-zoom" min="50" max="150" step="5" value="100">
+                <input type="range" id="canvas-zoom" min="25" max="200" step="5" value="100">
                 <output id="canvas-zoom-value">100%</output>
             </label>
             <label class="control-field">
@@ -45,6 +45,7 @@
                 <input type="text" id="canvas-bg-image" placeholder="URL фона">
             </label>
             <button class="btn btn-secondary" type="button" id="canvas-bg-clear">Убрать фон</button>
+            <button class="btn btn-secondary view-fit-btn" type="button" id="fit-canvas-btn" title="Вписать холст в рабочую область">Вписать</button>
             <button class="btn btn-secondary" type="button" id="reset-canvas-btn">Сбросить</button>
         </div>
 

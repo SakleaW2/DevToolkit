@@ -54,10 +54,13 @@ function loadProjectFromStorage() {
 
 function applyStoredCanvasSettings(settings) {
     if (!settings) return;
-    if (canvasWidthInput) canvasWidthInput.value = clampNumber(settings.width, 320, 1920, 1920);
-    if (canvasHeightInput) canvasHeightInput.value = clampNumber(settings.height, 240, 1600, 1080);
-    if (canvasZoomInput) canvasZoomInput.value = clampNumber(settings.zoom, 50, 150, 100);
-    applyCanvasSettings();
+    if (typeof setCanvasAutoFit === 'function') {
+        setCanvasAutoFit(settings.autoFit !== false);
+    }
+    if (canvasWidthInput) canvasWidthInput.value = clampNumber(settings.width, 320, 3840, 1920);
+    if (canvasHeightInput) canvasHeightInput.value = clampNumber(settings.height, 240, 2160, 1080);
+    if (canvasZoomInput) canvasZoomInput.value = clampNumber(settings.zoom, 25, 200, 100);
+    applyCanvasSettings({ skipAutoFitReset: true });
 }
 
 let autosaveStatusTimer = null;

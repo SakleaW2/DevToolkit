@@ -8,13 +8,27 @@ let isPanning = false;
 let offset = { x: 0, y: 0 };
 let rafId = null;
 let canvasSettings = { width: 1920, height: 1080, zoom: 100 };
+const CANVAS_WIDTH_MIN = 320;
+const CANVAS_WIDTH_MAX = 3840;
+const CANVAS_HEIGHT_MIN = 240;
+const CANVAS_HEIGHT_MAX = 2160;
+const CANVAS_ZOOM_MIN = 25;
+const CANVAS_ZOOM_MAX = 200;
 const initializedElements = new WeakSet();
 let pageCounter = 0;
 let resizeState = null;
 let panState = null;
+let dragPointerTarget = null;
 let codeEditorLanguage = 'html';
 let canvasViewportRefreshId = null;
 let devicePixelRatioWatcher = null;
+let isSpacePanning = false;
+let canvasAutoFit = true;
+const supportsPointerEvents = typeof window !== 'undefined' && 'PointerEvent' in window;
+const POINTER_START_EVENT = supportsPointerEvents ? 'pointerdown' : 'mousedown';
+const POINTER_MOVE_EVENT = supportsPointerEvents ? 'pointermove' : 'mousemove';
+const POINTER_END_EVENT = supportsPointerEvents ? 'pointerup' : 'mouseup';
+const POINTER_CANCEL_EVENT = supportsPointerEvents ? 'pointercancel' : 'mouseup';
 const TOOLBOX_MIME = 'application/x-editor-component';
 const SUPPORTED_COMPONENT_TYPES = new Set([
     'button',
@@ -77,6 +91,7 @@ const codeTabButtons = document.querySelectorAll('.code-tab[data-code-lang]');
 const panelToggleButtons = document.querySelectorAll('.panel-toggle[data-toggle-panel]');
 const panelResizers = document.querySelectorAll('.panel-resizer[data-resizer]');
 const exportProjectBtn = document.getElementById('export-project-btn');
+const fitCanvasBtn = document.getElementById('fit-canvas-btn');
 const resetCanvasBtn = document.getElementById('reset-canvas-btn');
 const addPageBtn = document.getElementById('add-page-btn');
 const deleteElementBtn = document.getElementById('delete-element-btn');
@@ -106,6 +121,7 @@ document.addEventListener('DOMContentLoaded', () => {
         pages.push(defaultPage);
         renderPage(0);
     }
+    setupCanvasPanShortcuts();
     setupDragEvents();
     setupResizeHandles();
     setupToolboxDragDrop();
@@ -114,13 +130,153 @@ document.addEventListener('DOMContentLoaded', () => {
     setupPanelToggles();
     setupPanelResizers();
     setupCanvasViewportObservers();
+    updateFitButtonState();
+    adaptCanvasAfterLayout({ center: true });
 });
 
 // Basic helpers moved to `editor-utils.js`
 
+function isEditableTarget(target) {
+    if (!(target instanceof Element)) return false;
+    return !!target.closest('input, textarea, select, button, [contenteditable="true"]');
+}
+
+function isPrimaryPointer(event) {
+    return event.button === undefined || event.button === 0;
+}
+
+function capturePointer(target, event) {
+    if (!supportsPointerEvents || !target?.setPointerCapture || event.pointerId === undefined) return;
+    try {
+        target.setPointerCapture(event.pointerId);
+    } catch (error) {
+        // Pointer capture can fail if the pointer is already released.
+    }
+}
+
+function releasePointer(target, event) {
+    if (!supportsPointerEvents || !target?.releasePointerCapture || event?.pointerId === undefined) return;
+    try {
+        target.releasePointerCapture(event.pointerId);
+    } catch (error) {
+        // Ignore already released pointers.
+    }
+}
+
+function setSpacePanning(active) {
+    isSpacePanning = active;
+    document.body.classList.toggle('is-space-panning', active);
+}
+
+function updateFitButtonState() {
+    if (!fitCanvasBtn) return;
+    fitCanvasBtn.classList.toggle('is-active', canvasAutoFit);
+    fitCanvasBtn.setAttribute('aria-pressed', canvasAutoFit ? 'true' : 'false');
+}
+
+function setCanvasAutoFit(active) {
+    canvasAutoFit = active;
+    if (canvasSettings) {
+        canvasSettings.autoFit = active;
+    }
+    updateFitButtonState();
+}
+
+function getCanvasFitProfile() {
+    const body = document.body;
+    const hiddenPanels = ['hide-left', 'hide-right', 'hide-code']
+        .filter((className) => body.classList.contains(className)).length;
+
+    if (hiddenPanels === 3) {
+        return { inlineGap: 8, blockGap: 12, maxZoom: CANVAS_ZOOM_MAX };
+    }
+
+    if (hiddenPanels > 0) {
+        return { inlineGap: 18, blockGap: 24, maxZoom: 180 };
+    }
+
+    return { inlineGap: 34, blockGap: 42, maxZoom: 150 };
+}
+
+function getCanvasFitZoom(maxZoom) {
+    if (!canvasScroll) return canvasSettings.zoom;
+
+    const profile = getCanvasFitProfile();
+    const rulerWidth = 32;
+    const rulerHeight = 28;
+    const fitMaxZoom = Number.isFinite(maxZoom) ? maxZoom : profile.maxZoom;
+    const availableWidth = Math.max(160, canvasScroll.clientWidth - rulerWidth - profile.inlineGap * 2);
+    const availableHeight = Math.max(160, canvasScroll.clientHeight - rulerHeight - profile.blockGap * 2);
+    const widthScale = availableWidth / Math.max(1, canvasSettings.width);
+    const heightScale = availableHeight / Math.max(1, canvasSettings.height);
+    const rawZoom = widthScale * 100;
+    const minimumReadableZoom = Math.min(widthScale, heightScale) * 100;
+    const roundedZoom = Math.floor(rawZoom / 5) * 5;
+
+    return clampNumber(Math.max(roundedZoom, Math.floor(minimumReadableZoom / 5) * 5), CANVAS_ZOOM_MIN, Math.min(CANVAS_ZOOM_MAX, fitMaxZoom), 100);
+}
+
+function fitCanvasToWorkspace(options = {}) {
+    if (!canvasZoomInput || !canvasScroll) return;
+    const { center = true, maxZoom } = options;
+    const nextZoom = getCanvasFitZoom(maxZoom);
+    const currentZoom = clampNumber(canvasZoomInput.value, CANVAS_ZOOM_MIN, CANVAS_ZOOM_MAX, 100);
+
+    if (currentZoom === nextZoom) {
+        refreshCanvasViewportMetrics();
+        if (center) centerCanvasViewport({ vertical: 'top' });
+        return;
+    }
+
+    canvasZoomInput.value = nextZoom;
+    applyCanvasSettings({ skipAutoFitReset: true });
+
+    if (center) {
+        centerCanvasViewport({ vertical: 'top' });
+    }
+}
+
+function adaptCanvasAfterLayout(options = {}) {
+    const { center = true } = options;
+    requestAnimationFrame(() => {
+        refreshCanvasViewportMetrics();
+        if (canvasAutoFit) {
+            fitCanvasToWorkspace({ center });
+            requestAnimationFrame(() => fitCanvasToWorkspace({ center }));
+            return;
+        }
+        if (center) {
+            centerCanvasViewport();
+        }
+    });
+}
+
+function setupCanvasPanShortcuts() {
+    document.addEventListener('keydown', (event) => {
+        if (event.code !== 'Space' || event.repeat || isEditableTarget(event.target)) return;
+        event.preventDefault();
+        setSpacePanning(true);
+    });
+
+    document.addEventListener('keyup', (event) => {
+        if (event.code !== 'Space') return;
+        setSpacePanning(false);
+    });
+
+    window.addEventListener('blur', () => {
+        setSpacePanning(false);
+    });
+}
+
 function setupEditorActions() {
     if (exportProjectBtn) {
         exportProjectBtn.addEventListener('click', exportProject);
+    }
+    if (fitCanvasBtn) {
+        fitCanvasBtn.addEventListener('click', () => {
+            setCanvasAutoFit(true);
+            fitCanvasToWorkspace({ center: true });
+        });
     }
     if (resetCanvasBtn) {
         resetCanvasBtn.addEventListener('click', resetCanvasView);
@@ -172,17 +328,18 @@ function getGeneratedCodeByLanguage(page, lang) {
     if (!safePage) return '';
 
     if (lang === 'css') {
-        return `.canvas {\n  width: ${canvasSettings.width}px;\n  height: ${canvasSettings.height}px;\n  ${buildCanvasBackgroundCSS(safePage.background)}\n  position: relative;\n}\n.canvas > * { position: absolute; }`;
+        return `html, body {\n  margin: 0;\n  padding: 0;\n  min-height: 100%;\n}\nbody {\n  background: #f1f5f9;\n  min-height: 100vh;\n  min-height: 100dvh;\n  padding: 24px;\n  overflow: auto;\n}\n.canvas-wrap {\n  width: min(100%, ${canvasSettings.width}px);\n  margin: 0 auto;\n  overflow: auto;\n}\n.canvas {\n  width: ${canvasSettings.width}px;\n  height: ${canvasSettings.height}px;\n  ${buildCanvasBackgroundCSS(safePage.background)}\n  position: relative;\n  overflow: hidden;\n}\n.canvas > * { position: absolute; }\n@media (max-width: 768px) {\n  body { padding: 12px; }\n  .canvas-wrap { width: 100%; }\n}`;
     }
 
     if (lang === 'js') {
+        if (typeof getDefaultExportScript === 'function') return getDefaultExportScript();
         return `document.querySelectorAll('[data-link-href]').forEach((el) => {\n  el.addEventListener('click', () => {\n    const href = el.getAttribute('data-link-href');\n    if (href) window.location.href = href;\n  });\n});`;
     }
 
     const exportPages = getExportPagesMeta();
     const pageFolderById = new Map(exportPages.map(p => [p.id, p.folderName]));
     const elementsHTML = safePage.elements.map(el => `  ${buildExportElementHTML(el, pageFolderById)}`).join('\n');
-    return `<!DOCTYPE html>\n<html>\n<head>\n  <meta charset="UTF-8">\n  <meta name="viewport" content="width=device-width, initial-scale=1.0">\n  <link rel="stylesheet" href="style.css">\n</head>\n<body>\n  <div class="canvas">\n${elementsHTML}\n  </div>\n  <script src="script.js"><\/script>\n</body>\n</html>`;
+    return `<!DOCTYPE html>\n<html lang="ru">\n<head>\n  <meta charset="UTF-8">\n  <meta name="viewport" content="width=device-width, initial-scale=1.0">\n  <link rel="stylesheet" href="style.css">\n</head>\n<body>\n  <main class="canvas-wrap">\n    <div class="canvas">\n${elementsHTML}\n    </div>\n  </main>\n  <script src="script.js"><\/script>\n</body>\n</html>`;
 }
 
 function setActiveCodeTab(lang) {
@@ -290,6 +447,8 @@ function setupPanelToggles() {
 
             document.body.classList.toggle(hideClass);
             syncToggleState();
+            setCanvasAutoFit(true);
+            adaptCanvasAfterLayout({ center: true });
         });
     });
 }
@@ -365,11 +524,13 @@ function setupPanelResizers() {
         resizer.addEventListener('dblclick', () => {
             applyPanelWidth(panel, defaults[panel]);
             persistPanelWidths();
+            adaptCanvasAfterLayout({ center: true });
         });
 
-        resizer.addEventListener('mousedown', (e) => {
-            if (e.button !== 0 || !canResize(panel)) return;
+        resizer.addEventListener(POINTER_START_EVENT, (e) => {
+            if (!isPrimaryPointer(e) || !canResize(panel)) return;
             e.preventDefault();
+            capturePointer(resizer, e);
 
             const varName = `--${panel}-panel-width`;
             const startWidth = parseFloat(getComputedStyle(body).getPropertyValue(varName)) || defaults[panel];
@@ -381,17 +542,26 @@ function setupPanelResizers() {
                 const deltaX = moveEvent.clientX - startX;
                 const nextWidth = updateFromDrag(panel, startWidth, deltaX);
                 applyPanelWidth(panel, nextWidth);
+                scheduleCanvasViewportRefresh();
             };
 
             const onUp = () => {
                 body.classList.remove('is-resizing-panels');
                 persistPanelWidths();
-                window.removeEventListener('mousemove', onMove);
-                window.removeEventListener('mouseup', onUp);
+                adaptCanvasAfterLayout({ center: true });
+                releasePointer(resizer, e);
+                window.removeEventListener(POINTER_MOVE_EVENT, onMove);
+                window.removeEventListener(POINTER_END_EVENT, onUp);
+                if (POINTER_CANCEL_EVENT !== POINTER_END_EVENT) {
+                    window.removeEventListener(POINTER_CANCEL_EVENT, onUp);
+                }
             };
 
-            window.addEventListener('mousemove', onMove);
-            window.addEventListener('mouseup', onUp);
+            window.addEventListener(POINTER_MOVE_EVENT, onMove);
+            window.addEventListener(POINTER_END_EVENT, onUp);
+            if (POINTER_CANCEL_EVENT !== POINTER_END_EVENT) {
+                window.addEventListener(POINTER_CANCEL_EVENT, onUp);
+            }
         });
     });
 }
@@ -399,19 +569,27 @@ function setupPanelResizers() {
 function setupCanvasControls() {
     if (!canvasWidthInput || !canvasHeightInput || !canvasZoomInput) return;
 
-    canvasWidthInput.addEventListener('change', applyCanvasSettings);
-    canvasHeightInput.addEventListener('change', applyCanvasSettings);
-    canvasZoomInput.addEventListener('input', applyCanvasSettings);
+    const applyCanvasSizeChange = () => {
+        applyCanvasSettings();
+        if (canvasAutoFit) fitCanvasToWorkspace({ center: true });
+    };
+
+    canvasWidthInput.addEventListener('change', applyCanvasSizeChange);
+    canvasHeightInput.addEventListener('change', applyCanvasSizeChange);
+    canvasZoomInput.addEventListener('input', () => {
+        setCanvasAutoFit(false);
+        applyCanvasSettings();
+    });
 
     if (canvasWorkspace) {
         canvasWorkspace.addEventListener('wheel', (e) => {
             if (!e.shiftKey && !e.ctrlKey && !e.metaKey) return;
             e.preventDefault();
             e.stopPropagation();
-            const currentZoom = clampNumber(canvasZoomInput.value, 50, 150, 100);
+            const currentZoom = clampNumber(canvasZoomInput.value, CANVAS_ZOOM_MIN, CANVAS_ZOOM_MAX, 100);
             const delta = e.deltaY < 0 ? 5 : -5;
-            canvasZoomInput.value = clampNumber(currentZoom + delta, 50, 150, 100);
-            applyCanvasSettings();
+            setCanvasAutoFit(false);
+            setCanvasZoomAt(currentZoom + delta, e.clientX, e.clientY);
         }, { passive: false });
     }
 
@@ -432,6 +610,38 @@ function setupCanvasControls() {
             updateCurrentPageBackgroundFromControls();
         });
     }
+}
+
+function setCanvasZoomAt(nextZoom, clientX, clientY) {
+    if (!canvas || !canvasScroll || !canvasZoomInput) {
+        if (canvasZoomInput) canvasZoomInput.value = clampNumber(nextZoom, CANVAS_ZOOM_MIN, CANVAS_ZOOM_MAX, 100);
+        applyCanvasSettings();
+        return;
+    }
+
+    const beforeScale = getCanvasScale();
+    const beforeCanvasRect = canvas.getBoundingClientRect();
+    const beforeScrollRect = canvasScroll.getBoundingClientRect();
+    const focusX = Number.isFinite(clientX) ? clientX : beforeCanvasRect.left + beforeCanvasRect.width / 2;
+    const focusY = Number.isFinite(clientY) ? clientY : beforeCanvasRect.top + beforeCanvasRect.height / 2;
+    const canvasPointX = clampNumber((focusX - beforeCanvasRect.left) / beforeScale, 0, canvasSettings.width, 0);
+    const canvasPointY = clampNumber((focusY - beforeCanvasRect.top) / beforeScale, 0, canvasSettings.height, 0);
+    const viewportX = focusX - beforeScrollRect.left;
+    const viewportY = focusY - beforeScrollRect.top;
+
+    canvasZoomInput.value = clampNumber(nextZoom, CANVAS_ZOOM_MIN, CANVAS_ZOOM_MAX, 100);
+    applyCanvasSettings();
+
+    requestAnimationFrame(() => {
+        const afterScale = getCanvasScale();
+        const afterCanvasRect = canvas.getBoundingClientRect();
+        const afterScrollRect = canvasScroll.getBoundingClientRect();
+        const nextViewportX = afterCanvasRect.left - afterScrollRect.left + canvasPointX * afterScale;
+        const nextViewportY = afterCanvasRect.top - afterScrollRect.top + canvasPointY * afterScale;
+        canvasScroll.scrollLeft += Math.round(nextViewportX - viewportX);
+        canvasScroll.scrollTop += Math.round(nextViewportY - viewportY);
+        updateSelectionOverlay();
+    });
 }
 
 function createRulerMark(axis, value, scale, isMajor) {
@@ -515,6 +725,9 @@ function scheduleCanvasViewportRefresh() {
     canvasViewportRefreshId = requestAnimationFrame(() => {
         canvasViewportRefreshId = null;
         refreshCanvasViewportMetrics();
+        if (canvasAutoFit) {
+            fitCanvasToWorkspace({ center: false });
+        }
     });
 }
 
@@ -542,14 +755,19 @@ function setupCanvasViewportObservers() {
     watchDevicePixelRatioChanges();
 }
 
-function applyCanvasSettings() {
+function applyCanvasSettings(options = {}) {
     if (!canvas) return;
+    const { skipAutoFitReset = false } = options;
 
-    const width = clampNumber(canvasWidthInput?.value, 320, 1920, 1920);
-    const height = clampNumber(canvasHeightInput?.value, 240, 1600, 1080);
-    const zoom = clampNumber(canvasZoomInput?.value, 50, 150, 100);
+    const width = clampNumber(canvasWidthInput?.value, CANVAS_WIDTH_MIN, CANVAS_WIDTH_MAX, 1920);
+    const height = clampNumber(canvasHeightInput?.value, CANVAS_HEIGHT_MIN, CANVAS_HEIGHT_MAX, 1080);
+    const zoom = clampNumber(canvasZoomInput?.value, CANVAS_ZOOM_MIN, CANVAS_ZOOM_MAX, 100);
 
-    canvasSettings = { width, height, zoom };
+    if (!skipAutoFitReset && canvasSettings.zoom !== zoom) {
+        setCanvasAutoFit(false);
+    }
+
+    canvasSettings = { width, height, zoom, autoFit: canvasAutoFit };
     refreshCanvasViewportMetrics();
 
     if (canvasWidthInput) canvasWidthInput.value = width;
@@ -562,6 +780,7 @@ function applyCanvasSettings() {
 }
 
 function resetCanvasView() {
+    setCanvasAutoFit(false);
     if (canvasWidthInput) canvasWidthInput.value = 1920;
     if (canvasHeightInput) canvasHeightInput.value = 1080;
     if (canvasZoomInput) canvasZoomInput.value = 100;
@@ -572,10 +791,12 @@ function resetCanvasView() {
 function setupResizeHandles() {
     if (!selectionOverlay) return;
     selectionOverlay.querySelectorAll('.resize-handle').forEach(handle => {
-        handle.addEventListener('mousedown', (e) => {
+        handle.addEventListener(POINTER_START_EVENT, (e) => {
             if (!selectedElement) return;
+            if (!isPrimaryPointer(e)) return;
             e.preventDefault();
             e.stopPropagation();
+            capturePointer(handle, e);
 
             isResizing = true;
             isDragging = false;
@@ -586,7 +807,8 @@ function setupResizeHandles() {
                 left: parseInt(selectedElement.style.left, 10) || 0,
                 top: parseInt(selectedElement.style.top, 10) || 0,
                 width: Math.max(10, selectedElement.offsetWidth),
-                height: Math.max(10, selectedElement.offsetHeight)
+                height: Math.max(10, selectedElement.offsetHeight),
+                pointerTarget: handle
             };
         });
     });
@@ -714,7 +936,11 @@ function renderPage(index) {
     applyCanvasBackground(background);
     renderPageTabs();
     renderLinkPageOptions();
-    centerCanvasViewport();
+    if (canvasAutoFit) {
+        adaptCanvasAfterLayout({ center: true });
+    } else {
+        centerCanvasViewport();
+    }
     refreshCodeEditor();
 }
 
@@ -862,21 +1088,59 @@ function addElement(type, options = {}) {
     saveCurrentPageElements();
 }
 
+function shouldStartCanvasPan(event) {
+    const target = event.target;
+    const isMiddleButton = event.button === 1;
+    const isSpaceDrag = isSpacePanning && isPrimaryPointer(event);
+    const isTouchEmptyArea = supportsPointerEvents
+        && event.pointerType === 'touch'
+        && target instanceof Element
+        && !target.closest('.canvas-element, .resize-handle, input, textarea, select, button');
+
+    return isMiddleButton || isSpaceDrag || isTouchEmptyArea;
+}
+
+function startCanvasPan(event) {
+    if (!canvasScroll || !shouldStartCanvasPan(event)) return false;
+
+    event.preventDefault();
+    capturePointer(canvasScroll, event);
+    isPanning = true;
+    isDragging = false;
+    isResizing = false;
+    resizeState = null;
+    panState = {
+        startX: event.clientX,
+        startY: event.clientY,
+        pointerTarget: canvasScroll
+    };
+    canvasScroll.classList.add('is-panning');
+    return true;
+}
+
+function finishPointerInteraction(event) {
+    if (panState?.pointerTarget) releasePointer(panState.pointerTarget, event);
+    if (resizeState?.pointerTarget) releasePointer(resizeState.pointerTarget, event);
+    if (dragPointerTarget) releasePointer(dragPointerTarget, event);
+
+    isPanning = false;
+    isDragging = false;
+    isResizing = false;
+    resizeState = null;
+    panState = null;
+    dragPointerTarget = null;
+    if (canvasScroll) {
+        canvasScroll.classList.remove('is-panning');
+    }
+    if (rafId) cancelAnimationFrame(rafId);
+    saveCurrentPageElements();
+}
+
 // === Drag & Drop ===
 function setupDragEvents() {
     if (canvasScroll) {
-        canvasScroll.addEventListener('mousedown', (e) => {
-            if (e.button !== 1) return;
-            e.preventDefault();
-            isPanning = true;
-            isDragging = false;
-            isResizing = false;
-            resizeState = null;
-            panState = {
-                startX: e.clientX,
-                startY: e.clientY
-            };
-            canvasScroll.classList.add('is-panning');
+        canvasScroll.addEventListener(POINTER_START_EVENT, (e) => {
+            startCanvasPan(e);
         });
 
         canvasScroll.addEventListener('auxclick', (e) => {
@@ -886,7 +1150,7 @@ function setupDragEvents() {
         });
     }
 
-    window.addEventListener('mousemove', (e) => {
+    window.addEventListener(POINTER_MOVE_EVENT, (e) => {
         if (isPanning && canvasScroll && panState) {
             e.preventDefault();
             const dx = e.clientX - panState.startX;
@@ -929,27 +1193,21 @@ function setupDragEvents() {
             saveCurrentPageElements();
         });
     });
-    window.addEventListener('mouseup', () => {
-        isPanning = false;
-        isDragging = false;
-        isResizing = false;
-        resizeState = null;
-        panState = null;
-        if (canvasScroll) {
-            canvasScroll.classList.remove('is-panning');
-        }
-        if (rafId) cancelAnimationFrame(rafId);
-        saveCurrentPageElements();
-    });
+    window.addEventListener(POINTER_END_EVENT, finishPointerInteraction);
+    if (POINTER_CANCEL_EVENT !== POINTER_END_EVENT) {
+        window.addEventListener(POINTER_CANCEL_EVENT, finishPointerInteraction);
+    }
 }
 
 function initElement(el) {
     if (initializedElements.has(el)) return;
     initializedElements.add(el);
 
-    el.addEventListener('mousedown', (e) => {
-        if (e.button !== 0 || isPanning) return;
+    el.addEventListener(POINTER_START_EVENT, (e) => {
+        if (!isPrimaryPointer(e) || isPanning || isSpacePanning) return;
         e.stopPropagation();
+        capturePointer(el, e);
+        dragPointerTarget = el;
         selectElement(el);
         isDragging = true;
         const rect = el.getBoundingClientRect();

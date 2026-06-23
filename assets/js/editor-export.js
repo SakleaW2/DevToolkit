@@ -48,6 +48,47 @@ function buildExportElementHTML(sourceEl, pageFolderById) {
     return clone.outerHTML;
 }
 
+function escapeHtmlText(value) {
+    return String(value || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+function getExportPageCode(page) {
+    if (typeof ensurePageCode === 'function') return ensurePageCode(page);
+    if (!page.code) page.code = { html: '', css: '', js: '' };
+    return page.code;
+}
+
+function getDefaultExportScript() {
+    return `document.querySelectorAll('[data-link-href]').forEach((el) => {
+    el.addEventListener('click', () => {
+        const href = el.getAttribute('data-link-href');
+        if (href) window.location.href = href;
+    });
+});`;
+}
+
+function isGeneratedCssSnapshot(page, css) {
+    const value = String(css || '').trim();
+    if (!value) return true;
+
+    if (typeof getGeneratedCodeByLanguage === 'function') {
+        const currentGenerated = String(getGeneratedCodeByLanguage(page, 'css') || '').trim();
+        if (value === currentGenerated) return true;
+    }
+
+    const legacyGeneratedCss = /^\.canvas\s*\{[\s\S]*\.canvas\s*>\s*\*\s*\{\s*position:\s*absolute;\s*\}\s*$/;
+    return legacyGeneratedCss.test(value);
+}
+
+function isGeneratedJsSnapshot(js) {
+    const value = String(js || '').trim();
+    return !value || value === getDefaultExportScript().trim();
+}
+
 async function exportProject() {
     saveCurrentPageElements();
     const zip = new JSZip();
@@ -59,12 +100,16 @@ async function exportProject() {
         const folderName = page.folderName;
         const folder = zip.folder(folderName);
 
-        const elementsHTML = page.elements.map(el => `  ${buildExportElementHTML(el, pageFolderById)}`).join('\n');
+        const elementsHTML = page.elements.map(el => `    ${buildExportElementHTML(el, pageFolderById)}`).join('\n');
+        const pageCode = getExportPageCode(page);
+        const customCss = isGeneratedCssSnapshot(page, pageCode.css) ? '' : String(pageCode.css || '').trim();
+        const customJs = isGeneratedJsSnapshot(pageCode.js) ? '' : String(pageCode.js || '').trim();
 
         const css = `
 html, body { margin:0; padding:0; min-height:100%; }
-body { background:#f1f5f9; font-family:sans-serif; }
-.canvas { width:${canvasSettings.width}px; height:${canvasSettings.height}px; ${buildCanvasBackgroundCSS(page.background)} position:relative; box-shadow:0 20px 50px rgba(0,0,0,0.1); }
+body { background:#f1f5f9; font-family:sans-serif; min-height:100vh; min-height:100dvh; padding:24px; overflow:auto; }
+.canvas-wrap { width:min(100%, ${canvasSettings.width}px); margin:0 auto; overflow:auto; border-radius:12px; }
+.canvas { width:${canvasSettings.width}px; height:${canvasSettings.height}px; ${buildCanvasBackgroundCSS(page.background)} position:relative; box-shadow:0 20px 50px rgba(0,0,0,0.1); overflow:hidden; transform-origin:top left; }
 .element-btn { padding:10px 20px; background:#6366f1; color:white; border:none; border-radius:6px; font-weight:500; position:absolute; }
 .element-input { padding:10px; border:1px solid #94a3b8; border-radius:4px; width:150px; position:absolute; }
 .element-text { min-width:100px; padding:5px; font-size:16px; color:#1e293b; position:absolute; }
@@ -85,22 +130,18 @@ body { background:#f1f5f9; font-family:sans-serif; }
 .element-list .list-decimal-tree, .element-list .list-decimal-tree ol { list-style:none; margin:0; padding-left:24px; counter-reset:item; }
 .element-list .list-decimal-tree > li { display:block; }
 .element-list .list-decimal-tree > li::before { content:counters(item,".") ". "; counter-increment:item; font-weight:600; color:#334155; }
-`;
+@media (max-width: 768px) { body { padding:12px; } .canvas-wrap { width:100%; border-radius:8px; } }
+${customCss ? `\n/* Custom CSS from StudioUI code panel */\n${customCss}\n` : ''}`;
+        const js = customJs || getDefaultExportScript();
         const html = `<!DOCTYPE html>
-<html><head><meta charset="UTF-8"><link rel="stylesheet" href="style.css"></head>
-<body><div class="canvas">
+<html lang="ru"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>${escapeHtmlText(page.name)}</title><link rel="stylesheet" href="style.css"></head>
+<body><main class="canvas-wrap"><div class="canvas">
 ${elementsHTML}
-</div><script>
-document.querySelectorAll('[data-link-href]').forEach((el) => {
-    el.addEventListener('click', () => {
-        const href = el.getAttribute('data-link-href');
-        if (href) window.location.href = href;
-    });
-});
-</script></body></html>`;
+</div></main><script src="script.js"></script></body></html>`;
 
         folder.file("index.html", html);
         folder.file("style.css", css);
+        folder.file("script.js", js);
     }
 
     const content = await zip.generateAsync({ type: "blob" });
